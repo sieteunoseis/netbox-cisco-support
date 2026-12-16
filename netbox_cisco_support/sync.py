@@ -7,6 +7,7 @@ and stay on demand in the device tab.
 
 import logging
 import time
+from datetime import timedelta
 
 from django.utils import timezone
 
@@ -15,6 +16,25 @@ from .models import SerialSupportData
 from .serials import all_cisco_serials, plugin_config
 
 logger = logging.getLogger(__name__)
+
+
+def stored_max_age():
+    """How old stored data may be before a page view re-fetches it.
+
+    With the schedule off (sync_interval 0) the plugin is on demand: stored data lives only cache_timeout
+    seconds, like the API cache did before 1.2.0. With a schedule, the job keeps it fresh; a view re-fetches
+    only after two missed intervals (e.g. the worker is down).
+    """
+    conf = plugin_config()
+    interval = int(conf.get("sync_interval", 1440) or 0)
+    if interval > 0:
+        return timedelta(minutes=interval * 2)
+    return timedelta(seconds=int(conf.get("cache_timeout", 300) or 300))
+
+
+def is_fresh(synced_at, now=None):
+    """True when a *_synced timestamp is set and within stored_max_age()."""
+    return bool(synced_at) and (now or timezone.now()) - synced_at <= stored_max_age()
 
 
 def _coverage_record(item):

@@ -76,7 +76,7 @@
                         <td>
                             {% if sync.interval %}every {{ sync.interval }} minutes{% if sync.interval == 1440 %} (daily){% endif %}
                             <code class="ms-1">sync_interval: {{ sync.interval }}</code>
-                            {% else %}<span class="text-muted">Manual only</span> <code class="ms-1">sync_interval: 0</code>{% endif %}
+                            {% else %}<span class="text-muted">Off: on demand (device tabs re-fetch data older than {{ config.cache_timeout|default:"300" }}s)</span> <code class="ms-1">sync_interval: 0</code>{% endif %}
                         </td>
                     </tr>
                     <tr>

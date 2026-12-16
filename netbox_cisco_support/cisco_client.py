@@ -673,10 +673,15 @@ class CiscoSupportClient:
         serials = list(dict.fromkeys(d.serial.strip() for d in devices if d.serial and d.serial.strip()))
         seen_serials.update(serials)
         # Stored sync data first; only serials the sync hasn't covered yet go to Cisco (20 per call)
+        from django.utils import timezone as dj_timezone
+
         from .models import SerialSupportData
+        from .sync import stored_max_age
 
         eox_by_serial = dict(
-            SerialSupportData.objects.filter(serial__in=serials, eox_synced__isnull=False).values_list("serial", "eox")
+            SerialSupportData.objects.filter(
+                serial__in=serials, eox_synced__gte=dj_timezone.now() - stored_max_age()
+            ).values_list("serial", "eox")
         )
         missing = [s for s in serials if s not in eox_by_serial]
         if missing:

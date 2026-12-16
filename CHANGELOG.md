@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-16
+
+### Fixed
+- `sync_interval: 0` now gives on-demand behavior again (#8): the device tab re-fetches stored product, EoX and coverage data once it is older than `cache_timeout` (default 300 seconds), as before 1.2.0. In 1.2.0, data stored on the first view was never refreshed unless someone clicked **Sync now**
+- With a schedule, the device tab and lifecycle widget re-fetch stored data that is more than two intervals old (for example, when the worker has been down), instead of showing it indefinitely
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

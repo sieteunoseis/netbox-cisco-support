@@ -23,7 +23,7 @@ from .cisco_client import get_client
 from .forms import CiscoSupportSettingsForm
 from .models import SerialSupportData
 from .serials import device_serials, get_stack_serials, parse_serials  # noqa: F401
-from .sync import run_sync
+from .sync import is_fresh, run_sync
 
 logger = logging.getLogger(__name__)
 
@@ -176,8 +176,12 @@ class DeviceCiscoSupportContentView(LoginRequiredMixin, PermissionRequiredMixin,
         # Steps 1, 2 and 6: product info, EoX and coverage from stored sync data
         stored = {r.serial: r for r in SerialSupportData.objects.filter(serial__in=wanted)}
         primary = stored.get(serial_number)
-        missing = force_sync or not (primary and primary.product_synced and primary.eox_synced)
-        missing = missing or any(not (stored.get(s) and stored[s].coverage_synced) for s in wanted)
+        # Re-fetch when never synced or older than stored_max_age() (cache_timeout when sync_interval is 0)
+        now = timezone.now()
+        missing = force_sync or not (
+            primary and is_fresh(primary.product_synced, now) and is_fresh(primary.eox_synced, now)
+        )
+        missing = missing or any(not (stored.get(s) and is_fresh(stored[s].coverage_synced, now)) for s in wanted)
         sync_errors = []
         if missing:
             try:

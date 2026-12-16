@@ -52,7 +52,7 @@
                         <th>Schedule</th>
                         <td>
                             {% if sync.interval %}Every {{ sync.interval }} min{% if sync.interval == 1440 %} (daily){% endif %}{% if sync.sync_time %} from {{ sync.sync_time }} {{ sync.timezone }}{% endif %}
-                            {% else %}Manual only{% endif %}
+                            {% else %}Off: on demand. Device tabs re-fetch data older than {{ cache_timeout|default:"300" }}s{% endif %}
                             {% if sync.sync_time_invalid %}<span class="text-danger ms-1">(invalid sync_time, using worker start)</span>{% endif %}
                         </td>
                     </tr>

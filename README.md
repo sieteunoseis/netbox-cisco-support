@@ -87,7 +87,7 @@ product and software version rather than the serial, so the device tab still fet
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `sync_interval` | `1440` | Minutes between runs (`1440` = daily). `0` turns the schedule off; **Sync now** still works. Set `0` on a second NetBox instance that shares the database. |
+| `sync_interval` | `1440` | Minutes between runs (`1440` = daily). `0` turns the schedule off for on-demand use: device tabs fetch from Cisco when opened and re-fetch data older than `cache_timeout`; **Sync now** still works. With a schedule, tabs re-fetch only data more than two intervals old. Set `0` on a second NetBox instance that shares the database. |
 | `sync_time` | `"02:00"` | Time of day (NetBox `TIME_ZONE`) the schedule is anchored to. With a shorter interval, runs repeat from this time (for example `360` with `"02:00"` runs at 02:00, 08:00, 14:00 and 20:00). `""` starts the first run when the worker starts. |
 | `sync_request_delay` | `0.5` | Seconds between batch calls, to stay under Cisco's rate limits. |
 | `job_timeout` | `3600` | Seconds a run may take before the worker stops it. |
