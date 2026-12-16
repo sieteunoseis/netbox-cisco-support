@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-16
+
+### Fixed
+- Settings page "About" showed a hardcoded `Version: 1.0.0`; it now shows the installed version (#7)
+- Cisco OAuth token requests now retry up to 3 times on rate limiting (HTTP 429, honoring `Retry-After`), 5xx and network errors, instead of failing the whole page on one bad response (#7)
+- "Failed to authenticate with Cisco API" now includes the cause (HTTP status and id.cisco.com error, e.g. `invalid_client` or rate limited) in the tab, Test Connection and logs (#7)
+
 ## [1.1.0] - 2026-11-17
 
 ### Added

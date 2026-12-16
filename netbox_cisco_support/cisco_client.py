@@ -21,6 +21,8 @@ class CiscoSupportClient:
 
     BASE_URL = "https://apix.cisco.com"
     TOKEN_URL = "https://id.cisco.com/oauth2/default/v1/token"
+    TOKEN_ATTEMPTS = 3
+    RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
     def __init__(
         self,
@@ -35,6 +37,7 @@ class CiscoSupportClient:
         self.cache_timeout = cache_timeout
         self._token = None
         self._token_expiry = 0
+        self.last_token_error = None
 
     def _get_token(self) -> Optional[str]:
         """Get OAuth2 access token with caching."""
@@ -49,40 +52,88 @@ class CiscoSupportClient:
         if self._token and time.time() < self._token_expiry:
             return self._token
 
-        try:
-            response = requests.post(
-                self.TOKEN_URL,
-                data={
-                    "grant_type": "client_credentials",
-                    "client_id": self.client_id,
-                    "client_secret": self.client_secret,
-                },
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
-                timeout=self.timeout,
+        self.last_token_error = None
+        for attempt in range(1, self.TOKEN_ATTEMPTS + 1):
+            retry_after = None
+            try:
+                response = requests.post(
+                    self.TOKEN_URL,
+                    data={
+                        "grant_type": "client_credentials",
+                        "client_id": self.client_id,
+                        "client_secret": self.client_secret,
+                    },
+                    headers={
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "Accept": "application/json",
+                    },
+                    timeout=self.timeout,
+                )
+            except requests.RequestException as e:
+                self.last_token_error = f"{type(e).__name__}: {e}"
+            else:
+                if response.ok:
+                    try:
+                        data = response.json()
+                    except ValueError:
+                        data = {}
+                    token = data.get("access_token")
+                    if token:
+                        expires_in = int(data.get("expires_in") or 3600)
+                        # Cache for slightly less than expiry time
+                        cache_duration = max(expires_in - 300, 60)
+                        self._token = token
+                        self._token_expiry = time.time() + cache_duration
+                        cache.set(cache_key, token, cache_duration)
+                        logger.debug("Cisco API token obtained successfully")
+                        return token
+                    self.last_token_error = f"HTTP {response.status_code}: response had no access_token"
+                else:
+                    self.last_token_error = self._describe_token_error(response)
+                    if response.status_code not in self.RETRYABLE_STATUS:
+                        # 400/401 (bad client id/secret) won't fix itself on retry
+                        break
+                    retry_after = response.headers.get("Retry-After")
+
+            logger.warning(
+                "Cisco API token request failed (attempt %d/%d): %s",
+                attempt,
+                self.TOKEN_ATTEMPTS,
+                self.last_token_error,
             )
-            response.raise_for_status()
+            if attempt < self.TOKEN_ATTEMPTS:
+                try:
+                    delay = min(float(retry_after), 10.0) if retry_after else float(attempt)
+                except ValueError:
+                    delay = float(attempt)
+                time.sleep(delay)
 
-            data = response.json()
-            self._token = data.get("access_token")
-            expires_in = data.get("expires_in", 3600)
+        logger.error(f"Failed to get Cisco API token: {self.last_token_error}")
+        return None
 
-            # Cache for slightly less than expiry time
-            cache_duration = max(expires_in - 300, 60)
-            self._token_expiry = time.time() + cache_duration
-            cache.set(cache_key, self._token, cache_duration)
+    @staticmethod
+    def _describe_token_error(response) -> str:
+        """Summarize a failed token response (status + Okta error code, never the secret)."""
+        detail = ""
+        try:
+            body = response.json()
+            detail = body.get("error_description") or body.get("errorSummary") or body.get("error") or ""
+        except ValueError:
+            detail = (response.text or "")[:200]
+        reason = "rate limited by id.cisco.com" if response.status_code == 429 else response.reason
+        return f"HTTP {response.status_code} {reason}" + (f" - {detail}" if detail else "")
 
-            logger.debug("Cisco API token obtained successfully")
-            return self._token
-
-        except requests.RequestException as e:
-            logger.error(f"Failed to get Cisco API token: {e}")
-            return None
+    def _auth_error_message(self) -> str:
+        msg = "Failed to authenticate with Cisco API"
+        if self.last_token_error:
+            msg += f" ({self.last_token_error})"
+        return msg
 
     def _make_request(self, endpoint: str, params: Optional[dict] = None) -> dict:
         """Make authenticated request to Cisco API."""
         token = self._get_token()
         if not token:
-            return {"error": "Failed to authenticate with Cisco API"}
+            return {"error": self._auth_error_message()}
 
         url = f"{self.BASE_URL}{endpoint}"
         headers = {
@@ -470,7 +521,7 @@ class CiscoSupportClient:
         token = self._get_token()
         if token:
             return {"success": True, "message": "Successfully connected to Cisco API"}
-        return {"success": False, "message": "Failed to authenticate with Cisco API"}
+        return {"success": False, "message": self._auth_error_message()}
 
     def get_lifecycle_summary(self, cache_timeout=3600):
         """Get aggregate EoX and PSIRT summary across all Cisco devices in NetBox.

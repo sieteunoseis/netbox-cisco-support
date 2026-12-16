@@ -15,6 +15,7 @@ from django.views import View
 from netbox.views.generic import ObjectView
 from utilities.views import ViewTab, register_model_view
 
+from . import __version__
 from .cisco_client import get_client
 from .forms import CiscoSupportSettingsForm
 
@@ -367,6 +368,7 @@ class CiscoSupportSettingsView(LoginRequiredMixin, PermissionRequiredMixin, View
             {
                 "form": form,
                 "config": config,
+                "plugin_version": __version__,
             },
         )
 
