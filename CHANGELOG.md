@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-16
+
+### Fixed
+- "Synced … ago" badges on the device tab showed stray text such as `2026-12-16 14:11:53">`: the hover text used NetBox's `isodatetime` filter, which outputs HTML and broke the badge's `title` attribute. It now uses a plain date
+
 ## [1.2.1] - 2026-12-16
 
 ### Fixed

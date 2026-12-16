@@ -26,7 +26,7 @@
         <h5 class="card-title mb-0">
             <i class="mdi mdi-tag"></i> Product Information
             {% if product_data.synced %}
-            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ product_data.synced|isodatetime }}"><i class="mdi mdi-sync"></i> Synced {{ product_data.synced|timesince }} ago</span>
+            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ product_data.synced|date:"Y-m-d H:i T" }}"><i class="mdi mdi-sync"></i> Synced {{ product_data.synced|timesince }} ago</span>
             {% endif %}
         </h5>
     </div>
@@ -109,7 +109,7 @@
             <span class="badge bg-danger text-white ms-2">Not Covered</span>
             {% endif %}
             {% if coverage_data.synced %}
-            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ coverage_data.synced|isodatetime }}"><i class="mdi mdi-sync"></i> Synced {{ coverage_data.synced|timesince }} ago</span>
+            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ coverage_data.synced|date:"Y-m-d H:i T" }}"><i class="mdi mdi-sync"></i> Synced {{ coverage_data.synced|timesince }} ago</span>
             {% endif %}
         </h5>
     </div>
@@ -181,7 +181,7 @@
             <span class="badge bg-danger text-white ms-2">{{ stack_coverage_data.not_covered }} Not Covered</span>
             {% endif %}
             {% if stack_coverage_data.synced %}
-            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ stack_coverage_data.synced|isodatetime }}"><i class="mdi mdi-sync"></i> Synced {{ stack_coverage_data.synced|timesince }} ago</span>
+            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ stack_coverage_data.synced|date:"Y-m-d H:i T" }}"><i class="mdi mdi-sync"></i> Synced {{ stack_coverage_data.synced|timesince }} ago</span>
             {% endif %}
             <i class="mdi mdi-chevron-down float-end"></i>
         </h5>
@@ -241,7 +241,7 @@
             <span class="badge bg-warning text-dark ms-2">EoX Announced</span>
             {% endif %}
             {% if eox_data.synced %}
-            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ eox_data.synced|isodatetime }}"><i class="mdi mdi-sync"></i> Synced {{ eox_data.synced|timesince }} ago</span>
+            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ eox_data.synced|date:"Y-m-d H:i T" }}"><i class="mdi mdi-sync"></i> Synced {{ eox_data.synced|timesince }} ago</span>
             {% endif %}
         </h5>
     </div>
