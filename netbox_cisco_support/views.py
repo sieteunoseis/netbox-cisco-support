@@ -4,13 +4,16 @@ Views for NetBox Cisco Support Plugin.
 
 import logging
 import re
+from datetime import timedelta
 
 from dcim.models import Device
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.http import HttpResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.template.loader import render_to_string
+from django.utils import timezone
 from django.views import View
 from netbox.views.generic import ObjectView
 from utilities.views import ViewTab, register_model_view
@@ -18,6 +21,9 @@ from utilities.views import ViewTab, register_model_view
 from . import __version__
 from .cisco_client import get_client
 from .forms import CiscoSupportSettingsForm
+from .models import SerialSupportData
+from .serials import device_serials, get_stack_serials, parse_serials  # noqa: F401
+from .sync import run_sync
 
 logger = logging.getLogger(__name__)
 
@@ -48,24 +54,6 @@ def should_show_cisco_support_tab(device):
     return bool(re.search(pattern, manufacturer_name, re.IGNORECASE))
 
 
-def parse_serials(serial_field):
-    """
-    Parse serial number field which may contain comma-separated stack members.
-
-    Args:
-        serial_field: Device serial field value (e.g., "FCW2220G1DM, FCW2221E03P")
-
-    Returns:
-        List of serial numbers, with primary first.
-    """
-    if not serial_field:
-        return []
-
-    # Split by comma and clean up
-    serials = [s.strip() for s in serial_field.split(",") if s.strip()]
-    return serials
-
-
 def get_software_version(device):
     """
     Get software version from device custom fields or platform.
@@ -88,28 +76,6 @@ def get_software_version(device):
             return match.group(1)
 
     return None
-
-
-def get_stack_serials(device):
-    """
-    Get additional stack member serial numbers from custom fields.
-
-    This is a fallback when device.serial doesn't contain comma-separated values.
-
-    Checks custom fields: 'stack_serials', 'stack_members', 'member_serials'
-
-    Returns list of additional serial numbers.
-    """
-    if not hasattr(device, "custom_field_data") or not device.custom_field_data:
-        return []
-
-    for field in ["stack_serials", "stack_members", "member_serials"]:
-        if field in device.custom_field_data and device.custom_field_data[field]:
-            value = str(device.custom_field_data[field])
-            serials = [s.strip() for s in re.split(r"[,;\s]+", value) if s.strip()]
-            return serials
-
-    return []
 
 
 @register_model_view(Device, "cisco_support", path="cisco-support")
@@ -164,8 +130,12 @@ class DeviceCiscoSupportContentView(LoginRequiredMixin, PermissionRequiredMixin,
     # configure_ciscosupport permission, which caused the spinner to hang for them.
     permission_required = "dcim.view_device"
 
-    def get(self, request, pk):
-        """Fetch Cisco Support data and return HTML content."""
+    def get(self, request, pk, force_sync=False, sync_message=None):
+        """Fetch Cisco Support data and return HTML content.
+
+        Product info, EoX and coverage come from the stored sync data (SerialSupportData); serials not synced
+        yet are fetched once in bulk and stored. force_sync re-fetches them (the tab's Sync now button).
+        """
         device = Device.objects.select_related("device_type__manufacturer", "platform").get(pk=pk)
 
         # Get Cisco client
@@ -193,43 +163,60 @@ class DeviceCiscoSupportContentView(LoginRequiredMixin, PermissionRequiredMixin,
         stack_coverage_data = None
         product_id = None
         software_version = None
-        stack_serials = []
         error = None
 
         # Get software version from custom fields or platform
         software_version = get_software_version(device)
 
-        # Parse serial numbers - device.serial may contain comma-separated stack members
-        # e.g., "FCW2220G1DM, FCW2221E03P" for a 2-member stack
-        all_serials = parse_serials(device.serial)
-        serial_number = all_serials[0] if all_serials else device.serial
-        stack_serials = all_serials[1:] if len(all_serials) > 1 else get_stack_serials(device)
+        # Primary serial plus stack members: device.serial may hold "FCW2220G1DM, FCW2221E03P",
+        # otherwise members come from a stack_serials custom field
+        serial_number, stack_serials = device_serials(device)
+        wanted = [serial_number] + stack_serials
 
-        # Step 1: Get product info from serial number
-        product_response = client.get_product_info(serial_number)
+        # Steps 1, 2 and 6: product info, EoX and coverage from stored sync data
+        stored = {r.serial: r for r in SerialSupportData.objects.filter(serial__in=wanted)}
+        primary = stored.get(serial_number)
+        missing = force_sync or not (primary and primary.product_synced and primary.eox_synced)
+        missing = missing or any(not (stored.get(s) and stored[s].coverage_synced) for s in wanted)
+        sync_errors = []
+        if missing:
+            try:
+                sync_errors = run_sync(serials=wanted, prune=False)["errors"]
+            except Exception as e:
+                sync_errors = [str(e)]
+            stored = {r.serial: r for r in SerialSupportData.objects.filter(serial__in=wanted)}
+            primary = stored.get(serial_number)
 
-        if "error" in product_response:
-            error = product_response["error"]
+        if not (primary and primary.product_synced):
+            error = sync_errors[0] if sync_errors else "No Cisco product data for this serial number"
         else:
-            product_list = product_response.get("product_list", [])
-            if product_list:
-                product_data = product_list[0]
+            if primary.product and not primary.product.get("ErrorResponse"):
+                product_data = dict(primary.product)
                 product_id = product_data.get("base_pid") or product_data.get("orderable_pid")
-                product_data["cached"] = product_response.get("cached", False)
+                product_data["synced"] = primary.product_synced
+            if primary.eox:
+                eox_data = dict(primary.eox[0])
+                eox_data["synced"] = primary.eox_synced
+            if primary.coverage:
+                coverage_data = dict(primary.coverage)
+                coverage_data["synced"] = primary.coverage_synced
+
+        if stack_serials and not error:
+            members = [stored[s].coverage for s in wanted if stored.get(s) and stored[s].coverage]
+            if members:
+                covered = sum(1 for m in members if m.get("is_covered") == "YES")
+                stack_coverage_data = {
+                    "members": members,
+                    "total": len(members),
+                    "covered": covered,
+                    "not_covered": len(members) - covered,
+                    "synced": min(stored[s].coverage_synced for s in wanted if stored.get(s) and stored[s].coverage),
+                }
 
         # Get device type model as fallback product ID (e.g., "C9300-48P" from device type)
         device_type_model = None
         if device.device_type and device.device_type.model:
             device_type_model = device.device_type.model
-
-        # Step 2: Get EoX info by serial number
-        if serial_number and not error:
-            eox_response = client.get_eox_by_serial(serial_number)
-            if "error" not in eox_response:
-                eox_records = eox_response.get("EOXRecord", [])
-                if eox_records:
-                    eox_data = eox_records[0]
-                    eox_data["cached"] = eox_response.get("cached", False)
 
         # Get cc_series custom field for product_name API (e.g., "Cisco Catalyst 9300 Series Switches")
         cc_series = None
@@ -299,34 +286,6 @@ class DeviceCiscoSupportContentView(LoginRequiredMixin, PermissionRequiredMixin,
                 software_data = software_response
                 software_data["cached"] = software_response.get("cached", False)
 
-        # Step 6: Get coverage status by serial number
-        if serial_number and not error:
-            coverage_response = client.get_coverage_status(serial_number)
-            if "error" not in coverage_response:
-                serial_numbers_list = coverage_response.get("serial_numbers", [])
-                if serial_numbers_list:
-                    coverage_data = serial_numbers_list[0]
-                    coverage_data["cached"] = coverage_response.get("cached", False)
-
-        # Step 6b: Get stack coverage (if stack serials available)
-        if stack_serials and not error:
-            # Include primary serial in the list if not already there
-            all_serials = [serial_number] + [s for s in stack_serials if s != serial_number]
-            stack_response = client.get_coverage_summary_bulk(all_serials)
-            if "error" not in stack_response:
-                stack_serial_list = stack_response.get("serial_numbers", [])
-                if stack_serial_list:
-                    # Calculate summary stats
-                    covered = sum(1 for s in stack_serial_list if s.get("is_covered") == "YES")
-                    not_covered = len(stack_serial_list) - covered
-                    stack_coverage_data = {
-                        "members": stack_serial_list,
-                        "total": len(stack_serial_list),
-                        "covered": covered,
-                        "not_covered": not_covered,
-                        "cached": stack_response.get("cached", False),
-                    }
-
         # Return just the content HTML for htmx to inject
         return HttpResponse(
             render_to_string(
@@ -346,6 +305,8 @@ class DeviceCiscoSupportContentView(LoginRequiredMixin, PermissionRequiredMixin,
                     "software_data": software_data,
                     "coverage_data": coverage_data,
                     "stack_coverage_data": stack_coverage_data,
+                    "can_sync": request.user.has_perm("dcim.change_device"),
+                    "sync_message": sync_message,
                 },
                 request=request,
             )
@@ -369,6 +330,7 @@ class CiscoSupportSettingsView(LoginRequiredMixin, PermissionRequiredMixin, View
                 "form": form,
                 "config": config,
                 "plugin_version": __version__,
+                "sync": sync_state(),
             },
         )
 
@@ -392,3 +354,127 @@ class TestConnectionView(LoginRequiredMixin, PermissionRequiredMixin, View):
 
         result = client.test_connection()
         return JsonResponse(result)
+
+
+class DeviceSyncNowView(LoginRequiredMixin, PermissionRequiredMixin, View):
+    """POST (htmx): re-fetch this device's product, EoX and coverage now, then re-render the tab content."""
+
+    permission_required = "dcim.change_device"
+
+    def post(self, request, pk):
+        return DeviceCiscoSupportContentView().get(
+            request, pk, force_sync=True, sync_message="Synced from Cisco just now."
+        )
+
+
+def worker_running() -> bool:
+    """True when an RQ worker listens on the queue jobs go to (a second instance sharing the DB may have none)."""
+    try:
+        from django_rq import get_queue
+        from rq import Worker
+
+        return Worker.count(queue=get_queue("default")) > 0  # NetBox queues jobs without an object on "default"
+    except Exception:
+        return True  # can't tell: don't block the button
+
+
+STALE_JOB_AGE = timedelta(hours=6)  # a pending/running job older than this was left behind by a dead worker
+
+
+def sync_state():
+    """Schedule, last/next/in-flight runs and stored-data counts for the Sync page and Settings page."""
+    from core.choices import JobStatusChoices
+    from core.models import Job
+
+    from .jobs import JOB_TIMEOUT, SYNC_INTERVAL, SYNC_TIME, CiscoSupportSyncJob, parse_sync_time
+
+    now = timezone.now()
+    jobs = Job.objects.filter(name=CiscoSupportSyncJob.name, object_id__isnull=True)
+    in_flight = jobs.filter(
+        status__in=(JobStatusChoices.STATUS_PENDING, JobStatusChoices.STATUS_RUNNING),
+        created__gt=now - STALE_JOB_AGE,
+    ).first()
+    last = jobs.exclude(status=JobStatusChoices.STATUS_SCHEDULED).order_by("-created").first()
+    last_ok = jobs.filter(status=JobStatusChoices.STATUS_COMPLETED).order_by("-completed").first()
+    rows = SerialSupportData.objects.all()
+    counts = {
+        "stored": rows.count(),
+        "eox": sum(
+            1
+            for records in rows.exclude(eox__isnull=True).values_list("eox", flat=True)
+            if any(r.get("EOLProductID") for r in records or [])
+        ),
+        "covered": rows.filter(coverage__is_covered="YES").count(),
+        "not_covered": rows.filter(coverage__is_covered="NO").count(),
+    }
+    return {
+        "job_name": CiscoSupportSyncJob.name,
+        "interval": SYNC_INTERVAL,
+        "sync_time": SYNC_TIME if parse_sync_time(SYNC_TIME) else "",
+        "sync_time_invalid": bool(SYNC_TIME) and not parse_sync_time(SYNC_TIME),
+        "timezone": timezone.get_current_timezone_name(),
+        "job_timeout": JOB_TIMEOUT,
+        "next": jobs.filter(status=JobStatusChoices.STATUS_SCHEDULED).order_by("scheduled").first(),
+        "last": last,
+        "last_ok": last_ok,
+        "in_flight": in_flight,
+        "worker": worker_running(),
+        "counts": counts,
+        "stale": bool(
+            SYNC_INTERVAL
+            and last_ok
+            and last_ok.completed
+            and now - last_ok.completed > timedelta(minutes=SYNC_INTERVAL * 2)
+        ),
+    }
+
+
+class SyncView(LoginRequiredMixin, PermissionRequiredMixin, View):
+    """Status of the scheduled Cisco Support sync: schedule, worker, last/next run, recent runs, Sync now."""
+
+    permission_required = "dcim.view_device"
+
+    def get(self, request):
+        from core.choices import JobStatusChoices
+        from core.models import Job
+
+        state = sync_state()
+        recent = list(
+            Job.objects.filter(name=state["job_name"], object_id__isnull=True)
+            .exclude(status=JobStatusChoices.STATUS_SCHEDULED)
+            .order_by("-created")[:20]
+        )
+        return render(
+            request,
+            "netbox_cisco_support/sync.html",
+            {
+                "sync": state,
+                "recent": recent,
+                "auto_refresh": bool(state["in_flight"]),
+                "can_run": request.user.has_perm("netbox_cisco_support.configure_ciscosupport"),
+                "cache_timeout": settings.PLUGINS_CONFIG.get("netbox_cisco_support", {}).get("cache_timeout", 300),
+            },
+        )
+
+
+class RunSyncNowView(LoginRequiredMixin, PermissionRequiredMixin, View):
+    """POST: queue a full sync on the NetBox worker."""
+
+    permission_required = "netbox_cisco_support.configure_ciscosupport"
+
+    def post(self, request):
+        from .jobs import CiscoSupportSyncJob
+
+        state = sync_state()
+        if not state["worker"]:
+            messages.error(
+                request,
+                "No NetBox worker is running on this instance, so a queued sync would never start. "
+                "Run 'manage.py cisco_support_sync' instead.",
+            )
+        elif state["in_flight"]:
+            messages.info(request, f"A sync is already {state['in_flight'].status} (job #{state['in_flight'].pk}).")
+        else:
+            job = CiscoSupportSyncJob.enqueue(user=request.user)
+            messages.success(request, f"Cisco Support sync queued (job #{job.pk}). It runs on the NetBox worker.")
+        return redirect("plugins:netbox_cisco_support:sync")

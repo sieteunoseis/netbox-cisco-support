@@ -69,9 +69,34 @@ PLUGINS_CONFIG = {
 
         # Optional: Cache duration for API responses in seconds
         'cache_timeout': 300,
+
+        # Optional: scheduled bulk sync (see "Scheduled Sync" below)
+        'sync_interval': 1440,   # minutes between runs; 0 = manual "Sync now" only
+        'sync_time': '02:00',    # "HH:MM" in NetBox's TIME_ZONE; "" = first run when the worker starts
     }
 }
 ```
+
+### Scheduled Sync
+
+A NetBox background job fetches product info, EoX and contract coverage for every Cisco serial number
+(stack members included) and stores them in NetBox, so device tabs open without waiting on Cisco. It uses
+Cisco's batch endpoints: 5 serials per product-info call, 20 per EoX call and 75 per coverage call. For example,
+1,000 serials take about 200 + 50 + 14 calls. Bugs, security advisories and software suggestions depend on the
+product and software version rather than the serial, so the device tab still fetches them live.
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `sync_interval` | `1440` | Minutes between runs (`1440` = daily). `0` turns the schedule off; **Sync now** still works. Set `0` on a second NetBox instance that shares the database. |
+| `sync_time` | `"02:00"` | Time of day (NetBox `TIME_ZONE`) the schedule is anchored to. With a shorter interval, runs repeat from this time (for example `360` with `"02:00"` runs at 02:00, 08:00, 14:00 and 20:00). `""` starts the first run when the worker starts. |
+| `sync_request_delay` | `0.5` | Seconds between batch calls, to stay under Cisco's rate limits. |
+| `job_timeout` | `3600` | Seconds a run may take before the worker stops it. |
+
+The NetBox worker (`rqworker`) sets up the schedule when it starts, so restart NetBox and its worker after
+changing these settings. **Cisco Support → Sync** shows the job, whether a worker is running, the schedule,
+the next and last runs, recent runs and a **Sync now** button. Each device tab also has a **Sync now** button
+that re-fetches that device only. Without a worker, run `manage.py cisco_support_sync` (optionally followed by
+serial numbers) from cron instead.
 
 ### Display Options
 

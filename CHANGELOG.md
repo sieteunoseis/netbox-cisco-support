@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
+### Added
+- Scheduled sync (#8): product info, EoX and contract coverage for every Cisco serial (stack members included) are fetched in bulk and stored in NetBox. The sync uses Cisco's batch endpoints (5, 20 and 75 serials per call), so 22 serials take 8 API calls
+- `sync_interval` (minutes, default `1440`; `0` = manual only) and `sync_time` (`"HH:MM"` in NetBox's `TIME_ZONE`, default `"02:00"`) settings for how often and when the sync runs; `sync_request_delay` and `job_timeout` settings
+- **Cisco Support → Sync** page: job, worker status, schedule, next and last run, stored-data counts, recent runs and a **Sync now** button
+- **Sync now** button on the device tab re-fetches that device's data on the spot
+- Scheduled Sync card on the Settings page
+- `manage.py cisco_support_sync [serial ...]` for instances without a NetBox worker
+
+### Changed
+- The device tab reads product info, EoX and coverage from the stored data (shown with a "Synced … ago" badge) and only calls Cisco for serials not synced yet. Bugs, security advisories and software suggestions are still fetched live
+- Coverage now comes from the coverage summary API, which adds contract and warranty details; stack member coverage reuses the stored rows
+- The lifecycle dashboard widget uses stored EoX data and batches any remaining serials 20 per call (was one call per serial)
+
 ## [1.1.1] - 2026-12-16
 
 ### Fixed

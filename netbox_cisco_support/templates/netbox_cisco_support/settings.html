@@ -59,6 +59,55 @@
             </div>
         </div>
 
+        <!-- Scheduled sync -->
+        <div class="card mb-3">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="card-title mb-0">
+                    <i class="mdi mdi-sync"></i> Scheduled Sync
+                </h5>
+                <a href="{% url 'plugins:netbox_cisco_support:sync' %}" class="btn btn-sm btn-outline-primary">
+                    <i class="mdi mdi-history"></i> Sync status
+                </a>
+            </div>
+            <div class="card-body">
+                <table class="table table-sm">
+                    <tr>
+                        <th style="width: 30%;">How often</th>
+                        <td>
+                            {% if sync.interval %}every {{ sync.interval }} minutes{% if sync.interval == 1440 %} (daily){% endif %}
+                            <code class="ms-1">sync_interval: {{ sync.interval }}</code>
+                            {% else %}<span class="text-muted">Manual only</span> <code class="ms-1">sync_interval: 0</code>{% endif %}
+                        </td>
+                    </tr>
+                    <tr>
+                        <th>At</th>
+                        <td>
+                            {% if sync.sync_time_invalid %}
+                            <span class="text-danger">Invalid <code>sync_time</code>; use "HH:MM"</span>
+                            {% elif sync.sync_time %}{{ sync.sync_time }} {{ sync.timezone }} <code class="ms-1">sync_time: "{{ sync.sync_time }}"</code>
+                            {% else %}<span class="text-muted">When the worker starts</span> <code class="ms-1">sync_time: ""</code>{% endif %}
+                        </td>
+                    </tr>
+                    <tr>
+                        <th>Next run</th>
+                        <td>{% if sync.next %}{{ sync.next.scheduled|isodatetime }}{% else %}&mdash;{% endif %}</td>
+                    </tr>
+                    <tr>
+                        <th>Last run</th>
+                        <td>
+                            {% if sync.last %}{% include 'netbox_cisco_support/inc/job_status_badge.html' with job=sync.last %}
+                            {% if sync.last.completed %}{{ sync.last.completed|isodatetime }}{% else %}{{ sync.last.created|isodatetime }}{% endif %}
+                            {% else %}<span class="text-muted">Never</span>{% endif %}
+                        </td>
+                    </tr>
+                </table>
+                <p class="text-muted small mb-0">
+                    Set <code>sync_interval</code> (minutes, 0 = manual only) and <code>sync_time</code> ("HH:MM") in
+                    <code>PLUGINS_CONFIG["netbox_cisco_support"]</code>, then restart NetBox and its worker.
+                </p>
+            </div>
+        </div>
+
         <!-- Test Connection -->
         <div class="card mb-3">
             <div class="card-header">

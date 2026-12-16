@@ -12,6 +12,11 @@ _menu = PluginMenu(
             "Configuration",
             (
                 PluginMenuItem(
+                    link="plugins:netbox_cisco_support:sync",
+                    link_text="Sync",
+                    permissions=["dcim.view_device"],
+                ),
+                PluginMenuItem(
                     link="plugins:netbox_cisco_support:settings",
                     link_text="Settings",
                     permissions=["netbox_cisco_support.configure_ciscosupport"],

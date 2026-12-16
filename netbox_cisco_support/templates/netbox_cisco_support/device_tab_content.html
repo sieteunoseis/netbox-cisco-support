@@ -1,5 +1,19 @@
 {% load helpers %}
 
+<div class="d-flex justify-content-end align-items-center mb-2 gap-2">
+    {% if sync_message %}<span class="text-success small"><i class="mdi mdi-check-circle"></i> {{ sync_message }}</span>{% endif %}
+    {% if can_sync %}
+    <button type="button" class="btn btn-sm btn-outline-primary"
+            hx-post="{% url 'plugins:netbox_cisco_support:device_sync' pk=object.pk %}"
+            hx-target="#cisco-support-content" hx-swap="innerHTML"
+            hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+            hx-disabled-elt="this"
+            title="Re-fetch product info, EoX and coverage for this device from Cisco now">
+        <i class="mdi mdi-sync"></i> Sync now
+    </button>
+    {% endif %}
+</div>
+
 {% if error %}
 <div class="alert alert-warning">
     <i class="mdi mdi-alert"></i> {{ error }}
@@ -11,8 +25,8 @@
     <div class="card-header">
         <h5 class="card-title mb-0">
             <i class="mdi mdi-tag"></i> Product Information
-            {% if product_data.cached %}
-            <span class="badge bg-secondary text-white ms-2"><i class="mdi mdi-cached"></i> Cached</span>
+            {% if product_data.synced %}
+            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ product_data.synced|isodatetime }}"><i class="mdi mdi-sync"></i> Synced {{ product_data.synced|timesince }} ago</span>
             {% endif %}
         </h5>
     </div>
@@ -94,8 +108,8 @@
             {% else %}
             <span class="badge bg-danger text-white ms-2">Not Covered</span>
             {% endif %}
-            {% if coverage_data.cached %}
-            <span class="badge bg-secondary text-white ms-2"><i class="mdi mdi-cached"></i> Cached</span>
+            {% if coverage_data.synced %}
+            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ coverage_data.synced|isodatetime }}"><i class="mdi mdi-sync"></i> Synced {{ coverage_data.synced|timesince }} ago</span>
             {% endif %}
         </h5>
     </div>
@@ -166,8 +180,8 @@
             {% if stack_coverage_data.not_covered > 0 %}
             <span class="badge bg-danger text-white ms-2">{{ stack_coverage_data.not_covered }} Not Covered</span>
             {% endif %}
-            {% if stack_coverage_data.cached %}
-            <span class="badge bg-secondary text-white ms-2"><i class="mdi mdi-cached"></i> Cached</span>
+            {% if stack_coverage_data.synced %}
+            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ stack_coverage_data.synced|isodatetime }}"><i class="mdi mdi-sync"></i> Synced {{ stack_coverage_data.synced|timesince }} ago</span>
             {% endif %}
             <i class="mdi mdi-chevron-down float-end"></i>
         </h5>
@@ -226,8 +240,8 @@
             {% if eox_data.EOLProductID %}
             <span class="badge bg-warning text-dark ms-2">EoX Announced</span>
             {% endif %}
-            {% if eox_data.cached %}
-            <span class="badge bg-secondary text-white ms-2"><i class="mdi mdi-cached"></i> Cached</span>
+            {% if eox_data.synced %}
+            <span class="badge text-bg-secondary ms-2" title="Stored by the Cisco Support sync at {{ eox_data.synced|isodatetime }}"><i class="mdi mdi-sync"></i> Synced {{ eox_data.synced|timesince }} ago</span>
             {% endif %}
         </h5>
     </div>

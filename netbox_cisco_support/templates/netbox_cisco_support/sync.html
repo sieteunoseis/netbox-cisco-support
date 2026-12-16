@@ -1,0 +1,144 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+
+{% block head %}
+{{ block.super }}
+{% if auto_refresh %}<meta http-equiv="refresh" content="5">{% endif %}
+{% endblock %}
+
+{% block title %}Cisco Support Sync{% endblock %}
+
+{% block content %}
+{% if not sync.worker %}
+<div class="alert alert-warning">
+    <i class="mdi mdi-alert"></i> No NetBox worker is running on this instance, so scheduled and queued syncs will not run here.
+    Run <code>manage.py cisco_support_sync</code> instead, or use the instance that has the worker.
+</div>
+{% endif %}
+{% if sync.stale %}
+<div class="alert alert-warning">
+    <i class="mdi mdi-clock-alert"></i> The last successful sync finished {{ sync.last_ok.completed|timesince }} ago, more than twice the schedule interval.
+</div>
+{% endif %}
+
+<div class="row">
+    <div class="col col-12 col-xl-6">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h2 class="card-title mb-0">{{ sync.job_name }}</h2>
+                {% if can_run %}
+                <form method="post" action="{% url 'plugins:netbox_cisco_support:sync_run' %}" class="d-inline">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm btn-primary"{% if sync.in_flight %} disabled{% endif %}>
+                        <i class="mdi mdi-play"></i> Sync now
+                    </button>
+                </form>
+                {% endif %}
+            </div>
+            <div class="card-body">
+                <table class="table table-sm mb-2">
+                    <tr>
+                        <th style="width: 35%;">Job</th>
+                        <td><code>netbox_cisco_support.jobs.CiscoSupportSyncJob</code> on the <code>default</code> queue</td>
+                    </tr>
+                    <tr>
+                        <th>Worker</th>
+                        <td>
+                            {% if sync.worker %}<span class="badge text-bg-success">Running</span>
+                            {% else %}<span class="badge text-bg-danger">None on this instance</span>{% endif %}
+                        </td>
+                    </tr>
+                    <tr>
+                        <th>Schedule</th>
+                        <td>
+                            {% if sync.interval %}Every {{ sync.interval }} min{% if sync.interval == 1440 %} (daily){% endif %}{% if sync.sync_time %} from {{ sync.sync_time }} {{ sync.timezone }}{% endif %}
+                            {% else %}Manual only{% endif %}
+                            {% if sync.sync_time_invalid %}<span class="text-danger ms-1">(invalid sync_time, using worker start)</span>{% endif %}
+                        </td>
+                    </tr>
+                    <tr>
+                        <th>Next run</th>
+                        <td>{% if sync.next %}{{ sync.next.scheduled|isodatetime }} <a href="{{ sync.next.get_absolute_url }}">#{{ sync.next.pk }}</a>{% else %}&mdash;{% endif %}</td>
+                    </tr>
+                    <tr>
+                        <th>Last run</th>
+                        <td>
+                            {% if sync.last %}
+                            {% include 'netbox_cisco_support/inc/job_status_badge.html' with job=sync.last %}
+                            <a href="{{ sync.last.get_absolute_url }}">#{{ sync.last.pk }}</a>
+                            {% if sync.last.started %}{{ sync.last.started|isodatetime }}{% else %}{{ sync.last.created|isodatetime }}{% endif %}
+                            {% if sync.last.completed %}({{ sync.last.duration }}){% endif %}
+                            {% if sync.last.user %}&middot; by {{ sync.last.user }}{% endif %}
+                            {% else %}<span class="text-muted">Never run</span>{% endif %}
+                        </td>
+                    </tr>
+                    <tr>
+                        <th>Job timeout</th>
+                        <td>{{ sync.job_timeout }} seconds</td>
+                    </tr>
+                </table>
+                {% if sync.last.data %}
+                <p class="mb-1 small text-muted">
+                    {{ sync.last.data.serials|default:0 }} serials &middot;
+                    product {{ sync.last.data.product|default:0 }} &middot;
+                    EoX {{ sync.last.data.eox|default:0 }} &middot;
+                    coverage {{ sync.last.data.coverage|default:0 }} &middot;
+                    {{ sync.last.data.api_calls|default:0 }} API calls
+                    {% if sync.last.data.pruned %}&middot; {{ sync.last.data.pruned }} removed{% endif %}
+                </p>
+                {% endif %}
+                {% if sync.last.error %}
+                <div class="alert alert-danger mt-2 mb-0"><i class="mdi mdi-alert"></i> {{ sync.last.error }}</div>
+                {% endif %}
+                {% if sync.last.data.errors %}
+                <div class="alert alert-warning mt-2 mb-0">{% for e in sync.last.data.errors %}<div>{{ e }}</div>{% endfor %}</div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col col-12 col-xl-6">
+        <div class="card">
+            <h2 class="card-header">Stored data</h2>
+            <div class="card-body">
+                <table class="table table-sm mb-2">
+                    <tr><th style="width: 35%;">Serial numbers</th><td>{{ sync.counts.stored }}</td></tr>
+                    <tr><th>With EoX notice</th><td>{{ sync.counts.eox }}</td></tr>
+                    <tr><th>Under contract</th><td><span class="badge text-bg-success">{{ sync.counts.covered }}</span></td></tr>
+                    <tr><th>Not covered</th><td><span class="badge text-bg-danger">{{ sync.counts.not_covered }}</span></td></tr>
+                </table>
+                <p class="text-muted small mb-0">
+                    Product info, EoX and contract coverage are fetched in batches (5, 20 and 75 serials per call) and
+                    stored, so device tabs open without waiting on Cisco. Bugs and security advisories are per product
+                    and software version, so the device tab still fetches them live (cached {{ cache_timeout|default:"300" }}s).
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h2 class="card-header">Recent runs</h2>
+    {% if recent %}
+    <table class="table table-hover">
+        <thead><tr><th>Started</th><th>Status</th><th>Duration</th><th>Summary</th><th>By</th><th>ID</th></tr></thead>
+        {% for j in recent %}
+        <tr>
+            <td>{% if j.started %}{{ j.started|isodatetime }}{% else %}{{ j.created|isodatetime }}{% endif %}</td>
+            <td>{% include 'netbox_cisco_support/inc/job_status_badge.html' with job=j %}</td>
+            <td>{{ j.duration|default:"&mdash;" }}</td>
+            <td class="small">
+                {% if j.error %}{{ j.error|truncatechars:120 }}
+                {% elif j.data %}{{ j.data.serials|default:0 }} serials &middot; {{ j.data.api_calls|default:0 }} calls{% if j.data.errors %} &middot; {{ j.data.errors|length }} failed batch{{ j.data.errors|length|pluralize:"es" }}{% endif %}
+                {% endif %}
+            </td>
+            <td>{{ j.user|default:"schedule" }}</td>
+            <td><a href="{{ j.get_absolute_url }}">#{{ j.pk }}</a></td>
+        </tr>
+        {% endfor %}
+    </table>
+    {% else %}
+    <div class="card-body text-muted">No runs yet.</div>
+    {% endif %}
+</div>
+{% endblock %}

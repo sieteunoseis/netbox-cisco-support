@@ -222,6 +222,112 @@ class CiscoSupportClient:
 
         return result
 
+    EOX_BATCH_SIZE = 20  # documented max serials per EOXBySerialNumber call
+
+    def get_eox_by_serials(self, serial_numbers: list, delay: float = 0.0) -> dict:
+        """
+        Get End-of-Life records for many serial numbers in batches of 20.
+
+        API: GET /supporttools/eox/rest/5/EOXBySerialNumber/{page}/{sn1,sn2,...}
+
+        One EOXRecord can cover several serials (EOXInputValue is comma-separated),
+        so records are mapped back to each input serial. Each serial's result is also
+        stored in the same cache key get_eox_by_serial() uses, so device tabs reuse it.
+
+        Returns {"records": {serial: [EOXRecord, ...]}, "errors": [str, ...]}.
+        Serials in a failed batch are absent from "records".
+        """
+        unique = list(dict.fromkeys(s.strip() for s in serial_numbers if s and s.strip()))
+        by_serial = {}
+        errors = []
+
+        for i in range(0, len(unique), self.EOX_BATCH_SIZE):
+            if i and delay:
+                time.sleep(delay)
+            batch = unique[i : i + self.EOX_BATCH_SIZE]
+            records = []
+            page, last_page = 1, 1
+            while page <= last_page:
+                endpoint = f"/supporttools/eox/rest/5/EOXBySerialNumber/{page}/{','.join(batch)}"
+                result = self._make_request(endpoint)
+                if "error" in result:
+                    break
+                records.extend(result.get("EOXRecord", []))
+                pagination = result.get("PaginationResponseRecord") or {}
+                last_page = int(pagination.get("LastIndex") or 1)
+                page += 1
+            if "error" in result:
+                errors.append(result["error"])
+                logger.warning(f"EoX batch lookup failed for {len(batch)} serials: {result['error']}")
+                continue
+
+            batch_map = {serial: [] for serial in batch}
+            for record in records:
+                for serial in (record.get("EOXInputValue") or "").split(","):
+                    serial = serial.strip()
+                    if serial in batch_map:
+                        batch_map[serial].append(record)
+            for serial, serial_records in batch_map.items():
+                cache.set(f"cisco_eox_{serial}", {"EOXRecord": serial_records, "cached": False}, self.cache_timeout)
+            by_serial.update(batch_map)
+
+        return {"records": by_serial, "errors": errors}
+
+    PRODUCT_BATCH_SIZE = 5  # documented max serials per product information call
+    COVERAGE_BATCH_SIZE = 75  # documented max serials per sn2info coverage summary call
+
+    def _bulk_by_sr_no(self, serial_numbers, batch_size, endpoint_prefix, list_key, delay=0.0):
+        """Fetch a serial-keyed list API in batches, following page_index paging.
+
+        Returns {"records": {serial: record or None}, "errors": [...]}; serials in a failed batch are absent.
+        """
+        unique = list(dict.fromkeys(s.strip() for s in serial_numbers if s and s.strip()))
+        by_serial, errors = {}, []
+        for i in range(0, len(unique), batch_size):
+            if i and delay:
+                time.sleep(delay)
+            batch = unique[i : i + batch_size]
+            items, page, last_page, failed = [], 1, 1, None
+            while page <= last_page:
+                result = self._make_request(f"{endpoint_prefix}{','.join(batch)}", params={"page_index": page})
+                if "error" in result:
+                    failed = result["error"]
+                    break
+                items.extend(result.get(list_key) or [])
+                last_page = int((result.get("pagination_response_record") or {}).get("last_index") or 1)
+                page += 1
+            if failed:
+                errors.append(failed)
+                logger.warning(f"{endpoint_prefix} batch failed for {len(batch)} serials: {failed}")
+                continue
+            batch_map = {serial: None for serial in batch}
+            for item in items:
+                serial = (item.get("sr_no") or "").strip()
+                if serial in batch_map and batch_map[serial] is None:
+                    batch_map[serial] = item
+            by_serial.update(batch_map)
+        return {"records": by_serial, "errors": errors}
+
+    def get_product_info_bulk(self, serial_numbers: list, delay: float = 0.0) -> dict:
+        """Product information for many serials, 5 per call. {"records": {serial: product or None}, "errors": []}"""
+        return self._bulk_by_sr_no(
+            serial_numbers,
+            self.PRODUCT_BATCH_SIZE,
+            "/product/v1/information/serial_numbers/",
+            "product_list",
+            delay,
+        )
+
+    def get_coverage_summary_by_serials(self, serial_numbers: list, delay: float = 0.0) -> dict:
+        """Coverage summary for many serials, 75 per call. {"records": {serial: summary or None}, "errors": []}"""
+        return self._bulk_by_sr_no(
+            serial_numbers,
+            self.COVERAGE_BATCH_SIZE,
+            "/sn2info/v2/coverage/summary/serial_numbers/",
+            "serial_numbers",
+            delay,
+        )
+
     def get_eox_by_product(self, product_id: str) -> dict:
         """
         Get End-of-Life information by product ID.
@@ -563,30 +669,33 @@ class CiscoSupportClient:
         seen_advisories = set()
         seen_pids = set()
 
+        # EoX: one call per 20 serials instead of one call per serial
+        serials = list(dict.fromkeys(d.serial.strip() for d in devices if d.serial and d.serial.strip()))
+        seen_serials.update(serials)
+        # Stored sync data first; only serials the sync hasn't covered yet go to Cisco (20 per call)
+        from .models import SerialSupportData
+
+        eox_by_serial = dict(
+            SerialSupportData.objects.filter(serial__in=serials, eox_synced__isnull=False).values_list("serial", "eox")
+        )
+        missing = [s for s in serials if s not in eox_by_serial]
+        if missing:
+            eox_by_serial.update(self.get_eox_by_serials(missing)["records"])
+        for serial_records in eox_by_serial.values():
+            serial_records = serial_records or []
+            for record in serial_records:
+                eos_date = (record.get("EndOfSaleDate") or {}).get("value", "")
+                eol_date = (record.get("LastDateOfSupport") or {}).get("value", "")
+                eov_date = (record.get("EndOfSecurityVulSupportDate") or {}).get("value", "")
+
+                if eos_date and self._parse_eox_date(eos_date, today):
+                    eox["past_end_of_sale"] += 1
+                if eol_date and self._parse_eox_date(eol_date, today):
+                    eox["past_end_of_support"] += 1
+                if eov_date and self._parse_eox_date(eov_date, today):
+                    eox["past_end_of_vuln_support"] += 1
+
         for device in devices:
-            serial = device.serial.strip()
-            if not serial or serial in seen_serials:
-                continue
-            seen_serials.add(serial)
-
-            # EoX lookup
-            try:
-                eox_result = self.get_eox_by_serial(serial)
-                if "error" not in eox_result:
-                    for record in eox_result.get("EOXRecord", []):
-                        eos_date = record.get("EndOfSaleDate", {}).get("value", "")
-                        eol_date = record.get("LastDateOfSupport", {}).get("value", "")
-                        eov_date = record.get("EndOfSecurityVulSupportDate", {}).get("value", "")
-
-                        if eos_date and self._parse_eox_date(eos_date, today):
-                            eox["past_end_of_sale"] += 1
-                        if eol_date and self._parse_eox_date(eol_date, today):
-                            eox["past_end_of_support"] += 1
-                        if eov_date and self._parse_eox_date(eov_date, today):
-                            eox["past_end_of_vuln_support"] += 1
-            except Exception as e:
-                logger.debug(f"EoX lookup failed for {serial}: {e}")
-
             # PSIRT lookup by product ID (deduplicate across devices with same PID)
             pid = getattr(device.device_type, "part_number", "") or device.device_type.model
             if pid and pid not in seen_pids:
