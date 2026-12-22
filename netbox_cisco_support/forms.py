@@ -48,6 +48,9 @@ class CiscoSupportSettingsForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # Copy before masking: callers pass settings.PLUGINS_CONFIG as initial,
+        # and masking it in place would replace the real secret for this process (#7)
+        self.initial = dict(self.initial)
         # Mask the client secret
         if self.initial.get("cisco_client_secret"):
             self.initial["cisco_client_secret"] = "********"

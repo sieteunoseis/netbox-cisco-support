@@ -7,7 +7,7 @@ for devices with valid serial numbers from Cisco manufacturer.
 
 from netbox.plugins import PluginConfig
 
-__version__ = "1.2.2"
+__version__ = "1.2.3"
 
 
 class CiscoSupportConfig(PluginConfig):

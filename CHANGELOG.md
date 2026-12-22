@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-22
+
+### Fixed
+- Intermittent "Failed to authenticate with Cisco API (HTTP 401 ... client secret ... is invalid)" (#7): opening **Settings** overwrote the client secret in the running NetBox process with the `********` mask, so that worker sent the mask to Cisco once its cached token expired. The Settings form now masks a copy of the configuration
+
 ## [1.2.2] - 2026-12-16
 
 ### Fixed

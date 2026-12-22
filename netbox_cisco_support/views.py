@@ -325,7 +325,7 @@ class CiscoSupportSettingsView(LoginRequiredMixin, PermissionRequiredMixin, View
 
     def get(self, request):
         config = settings.PLUGINS_CONFIG.get("netbox_cisco_support", {})
-        form = CiscoSupportSettingsForm(initial=config)
+        form = CiscoSupportSettingsForm(initial=dict(config))
 
         return render(
             request,
